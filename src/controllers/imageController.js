@@ -1,25 +1,35 @@
 const cloudinary = require("../utils/cloudinary");
 const Image = require("../models/image");
 const fs = require("fs");
-
+const streamifier = require("streamifier");
 const uploadImage = async (req, res) => {
   try {
     if (!req.file) {
       return res.status(400).json({ message: "No file uploaded" });
     }
 
-    // Upload lên Cloudinary
-    const result = await cloudinary.uploader.upload(req.file.path);
+    // Upload buffer trực tiếp lên Cloudinary
+    const streamUpload = (req) => {
+      return new Promise((resolve, reject) => {
+        const stream = cloudinary.uploader.upload_stream(
+          { folder: "uploads" },
+          (error, result) => {
+            if (result) resolve(result);
+            else reject(error);
+          }
+        );
+        streamifier.createReadStream(req.file.buffer).pipe(stream);
+      });
+    };
 
-    // Lưu vào DB
+    const result = await streamUpload(req);
+
+    // Lưu DB
     const newImage = new Image({
       url: result.secure_url,
       public_id: result.public_id,
     });
     await newImage.save();
-
-    // Xóa file local
-    fs.unlinkSync(req.file.path);
 
     res.status(201).json(newImage);
   } catch (error) {
@@ -58,12 +68,14 @@ const deleteImage = async (req, res) => {
     res.json({ message: "Image deleted successfully" });
   } catch (error) {
     console.error("Lỗi delete:", error);
-    res.status(500).json({ message: "Error deleting image", error: error.message });
+    res
+      .status(500)
+      .json({ message: "Error deleting image", error: error.message });
   }
 };
 
 module.exports = {
   uploadImage,
   getImages,
-  deleteImage
+  deleteImage,
 };
